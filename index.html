@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Linear Regression</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    .glass {
+      background: rgba(30, 30, 30, 0.8);
+      backdrop-filter: blur(10px);
+    }
+  </style>
+</head>
+
+<body class="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-800 via-gray-900 to-black p-6">
+  <div class="max-w-5xl w-full grid grid-cols-1 md:grid-cols-2 gap-6">
+
+    <!-- Left Panel -->
+    <div class="glass rounded-2xl p-6 shadow-2xl">
+      <h1 class="text-3xl font-semibold text-gray-100 mb-2">📈 Linear Regression Studio</h1>
+      <p class="text-sm text-gray-400 mb-4">
+        Upload a CSV or enter X and y manually. The app will automatically split, train, and visualize results.
+      </p>
+
+      <!-- Mode Switch -->
+      <div class="flex gap-2 mb-4">
+        <button id="btnManual" class="flex-1 py-2 rounded-lg bg-indigo-700 text-gray-100 font-medium">Manual Input</button>
+        <button id="btnCSV" class="flex-1 py-2 rounded-lg bg-gray-800 text-indigo-400 border border-indigo-700 font-medium">Upload CSV</button>
+      </div>
+
+      <!-- Manual Input -->
+      <div id="manualPane">
+        <label class="block text-sm text-gray-300 mb-1">X values (comma-separated)</label>
+        <input id="X" class="w-full p-3 rounded-lg border border-gray-600 bg-gray-800 text-gray-200 mb-3" placeholder="e.g. 1,2,3,4,5" />
+
+        <label class="block text-sm text-gray-300 mb-1">y values (comma-separated)</label>
+        <input id="y" class="w-full p-3 rounded-lg border border-gray-600 bg-gray-800 text-gray-200 mb-3" placeholder="e.g. 2,4,6,8,10" />
+
+        <div class="flex gap-3">
+          <button onclick="runManual()" class="flex-1 py-2 rounded-lg bg-emerald-600 text-gray-100 font-semibold shadow">Run Regression</button>
+          <button onclick="fillExample()" class="py-2 px-4 rounded-lg bg-gray-800 border border-gray-600 text-gray-300">Example</button>
+        </div>
+      </div>
+
+      <!-- CSV Upload -->
+      <div id="csvPane" class="hidden">
+        <label class="block text-sm text-gray-300 mb-1">Upload CSV (two numeric columns or named X,y)</label>
+        <input id="csvFile" type="file" accept=".csv" class="block w-full mb-3 text-gray-300" />
+
+        <div class="flex gap-3">
+          <button onclick="uploadCSV()" class="flex-1 py-2 rounded-lg bg-emerald-600 text-gray-100 font-semibold shadow">Upload & Run</button>
+          <a href="#" onclick="downloadSample();return false;" class="py-2 px-4 rounded-lg bg-gray-800 border border-gray-600 text-gray-300">Sample CSV</a>
+        </div>
+        <p class="text-xs text-gray-400 mt-3">Format: <code>X,y</code> or two unnamed numeric columns.</p>
+      </div>
+
+      <hr class="my-4 border-gray-600" />
+
+      <!-- Output Info -->
+      <div id="info" class="text-sm text-gray-300">
+        <div id="score" class="font-semibold text-gray-100">R² Score: —</div>
+        <div id="equation" class="text-gray-400 mt-1">Equation: —</div>
+      </div>
+    </div>
+
+    <!-- Right Panel -->
+    <div class="glass rounded-2xl p-6 shadow-2xl flex flex-col">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-medium text-gray-100">Visualization</h2>
+        <div class="text-sm text-gray-400">Actual vs Predicted</div>
+      </div>
+
+      <div class="relative mt-4 h-80">
+        <canvas id="chart"></canvas>
+      </div>
+
+      <div class="mt-4 overflow-auto">
+        <pre id="output" class="text-xs bg-gray-800 p-3 rounded-lg border border-gray-700 text-gray-300">Outputs will appear here...</pre>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Toggle UI modes
+    const btnManual = document.getElementById('btnManual');
+    const btnCSV = document.getElementById('btnCSV');
+    const manualPane = document.getElementById('manualPane');
+    const csvPane = document.getElementById('csvPane');
+
+    btnManual.onclick = () => switchMode(true);
+    btnCSV.onclick = () => switchMode(false);
+
+    function switchMode(isManual) {
+      manualPane.classList.toggle('hidden', !isManual);
+      csvPane.classList.toggle('hidden', isManual);
+
+      if (isManual) {
+        btnManual.classList.add('bg-indigo-700', 'text-gray-100');
+        btnManual.classList.remove('bg-gray-800', 'text-indigo-400');
+        btnCSV.classList.remove('bg-indigo-700', 'text-gray-100');
+        btnCSV.classList.add('bg-gray-800', 'text-indigo-400');
+      } else {
+        btnCSV.classList.add('bg-indigo-700', 'text-gray-100');
+        btnCSV.classList.remove('bg-gray-800', 'text-indigo-400');
+        btnManual.classList.remove('bg-indigo-700', 'text-gray-100');
+        btnManual.classList.add('bg-gray-800', 'text-indigo-400');
+      }
+    }
+
+    // Chart.js instance
+    let chart = null;
+    function renderChart(X_test, y_test, y_pred, slope, intercept) {
+      const ctx = document.getElementById('chart').getContext('2d');
+      if (chart) chart.destroy(); // prevent infinite render loop
+
+      // Line points
+      const minX = Math.min(...X_test);
+      const maxX = Math.max(...X_test);
+      const lineData = [];
+      for (let x = minX - 1; x <= maxX + 1; x += (maxX - minX) / 40) {
+        lineData.push({ x, y: slope * x + intercept });
+      }
+
+      chart = new Chart(ctx, {
+        type: 'scatter',
+        data: {
+          datasets: [
+            { label: 'Actual', data: X_test.map((x, i) => ({ x, y: y_test[i] })), backgroundColor: '#2dd4bf' },
+            { label: 'Predicted', data: X_test.map((x, i) => ({ x, y: y_pred[i] })), backgroundColor: '#f97316' },
+            { label: 'Regression Line', data: lineData, type: 'line', borderColor: '#10b981', borderWidth: 2, fill: false, pointRadius: 0 }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { 
+            legend: { 
+              position: 'bottom',
+              labels: { color: '#e5e7eb' } 
+            }
+          },
+          scales: {
+            x: { 
+              title: { display: true, text: 'X', color: '#e5e7eb' },
+              grid: { borderColor: '#4b5563', color: '#4b5563' },
+              ticks: { color: '#e5e7eb' }
+            },
+            y: { 
+              title: { display: true, text: 'y', color: '#e5e7eb' },
+              grid: { borderColor: '#4b5563', color: '#4b5563' },
+              ticks: { color: '#e5e7eb' }
+            }
+          }
+        }
+      });
+    }
+
+    // Manual run
+    async function runManual() {
+      const X = document.getElementById('X').value.trim();
+      const y = document.getElementById('y').value.trim();
+      if (!X || !y) return alert('Please enter both X and y values.');
+
+      const body = {
+        X: X.split(',').map(Number),
+        y: y.split(',').map(Number)
+      };
+
+      if (body.X.length !== body.y.length) return alert('X and y must have the same number of values.');
+
+      const res = await fetch('/train', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      showResult(data);
+    }
+
+    // CSV upload
+    async function uploadCSV() {
+      const file = document.getElementById('csvFile').files[0];
+      if (!file) return alert('Select a CSV file first.');
+
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/upload', { method: 'POST', body: fd });
+      const data = await res.json();
+      showResult(data);
+    }
+
+    function showResult(data) {
+      document.getElementById('score').innerText = `R² Score: ${data.r2_score}`;
+      document.getElementById('equation').innerText = `Equation: y = ${data.slope.toFixed(3)}x + ${data.intercept.toFixed(3)}`;
+
+      document.getElementById('output').innerText =
+        `X_train: ${JSON.stringify(data.X_train)}\n` +
+        `y_train: ${JSON.stringify(data.y_train)}\n\n` +
+        `X_test: ${JSON.stringify(data.X_test)}\n` +
+        `y_test: ${JSON.stringify(data.y_test)}\n\n` +
+        `y_pred: ${JSON.stringify(data.y_pred)}`;
+
+      renderChart(data.X_test, data.y_test, data.y_pred, data.slope, data.intercept);
+    }
+
+    // Example data filler
+    function fillExample() {
+      document.getElementById('X').value = '1,2,3,4,5,6,7,8,9,10';
+      document.getElementById('y').value = '30000,35000,40000,45000,50000,55000,60000,65000,70000,75000';
+    }
+
+    // Download sample CSV
+    function downloadSample() {
+      const csv = 'X,y\n1,2\n2,4\n3,6\n4,8\n5,10\n';
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'sample.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  </script>
+</body>
+</html>
